@@ -1,0 +1,225 @@
+---
+/**
+ * Advisors and trial quotas (SALES-PLAN.md: a new advisor gets the first 5 leads free).
+ * Writes only to mortgage-leads' `advisors` table; see src/server/queries/advisors.ts.
+ * Leads are handed out on the main site, round-robin between active advisors with room left.
+ */
+export const prerender = false;
+import AdminLayout from '../layouts/AdminLayout.astro';
+import { getEnv } from '../server/env';
+import { createAdvisor, listAdvisors, readAdvisorForm, setAdvisorActive, updateAdvisor } from '../server/queries/advisors';
+
+const env = getEnv();
+Astro.response.headers.set('cache-control', 'no-store');
+
+let message = '';
+let isError = false;
+
+if (Astro.request.method === 'POST') {
+  // Same-origin only: a form on another site must not be able to change advisors.
+  const origin = Astro.request.headers.get('origin');
+  if (origin && origin !== Astro.url.origin) return new Response('Forbidden', { status: 403 });
+
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') ?? '');
+  const id = String(form.get('id') ?? '');
+
+  if (action === 'toggle' && id) {
+    const nextActive = String(form.get('active') ?? '') === '1';
+    await setAdvisorActive(env, id, nextActive);
+    message = nextActive ? 'היועץ הופעל.' : 'היועץ הושהה. לא יקבל לידים חדשים.';
+  } else if (action === 'create' || (action === 'update' && id)) {
+    const input = readAdvisorForm(form);
+    if ('error' in input) {
+      message = input.error;
+      isError = true;
+    } else if (!input.email && !input.webhookUrl) {
+      message = 'צריך לפחות מייל או Webhook, אחרת אין לאן לשלוח את הליד.';
+      isError = true;
+    } else if (action === 'create') {
+      if (!input.name || input.name.length < 2) {
+        message = 'חסר שם יועץ.';
+        isError = true;
+      } else {
+        await createAdvisor(env, input);
+        message = `${input.name} נוסף/ה. ${input.maxLeads !== null ? `תקרה: ${input.maxLeads} לידים.` : 'בלי תקרה.'}`;
+      }
+    } else {
+      await updateAdvisor(env, id, input);
+      message = 'הפרטים נשמרו.';
+    }
+  }
+}
+
+const advisors = await listAdvisors(env);
+const available = advisors.filter(
+  (a) => a.active === 1 && Boolean(a.email?.trim() || a.webhook_url?.trim()) && (a.max_leads === null || a.delivered_count < a.max_leads),
+);
+
+const statusOf = (a: (typeof advisors)[number]) => {
+  if (!a.active) return 'מושהה';
+  if (!a.email?.trim() && !a.webhook_url?.trim()) return 'חסר מייל';
+  if (a.max_leads !== null && a.delivered_count >= a.max_leads) return 'המכסה מלאה';
+  return 'מקבל לידים';
+};
+---
+
+<AdminLayout title="יועצים">
+  <div class="page-head">
+    <h1>יועצים</h1>
+  </div>
+
+  {message && <p class={`flash${isError ? ' flash--error' : ''}`} role="status">{message}</p>}
+
+  <p class="muted lede">
+    לידים בדרגה A מתחלקים בתורות בין היועצים שמקבלים לידים כרגע (<bdi class="num">{available.length}</bdi>).
+    כשאין אף אחד זמין, הליד נשמר "לבדיקה" באתר ולא הולך לאיבוד.
+  </p>
+
+  <section class="section">
+    <h2>הוספת יועץ</h2>
+    <form method="post" class="card advisor-form">
+      <input type="hidden" name="action" value="create" />
+      <label class="field">
+        <span>שם היועץ או המשרד</span>
+        <input type="text" name="name" required minlength="2" maxlength="80" />
+      </label>
+      <label class="field">
+        <span>מייל לקבלת לידים</span>
+        <input type="email" name="email" maxlength="160" dir="ltr" />
+      </label>
+      <label class="field">
+        <span>Webhook (לא חובה)</span>
+        <input type="url" name="webhook_url" maxlength="300" dir="ltr" placeholder="https://" />
+      </label>
+      <label class="field">
+        <span>תקרת לידים (ריק = בלי תקרה)</span>
+        <input type="number" name="max_leads" min="0" max="100000" value="5" dir="ltr" />
+      </label>
+      <label class="field field--wide">
+        <span>הערה פנימית</span>
+        <input type="text" name="notes" maxlength="300" placeholder="אזור, מחיר שסוכם, איך הכרנו" />
+      </label>
+      <div class="field--wide">
+        <button class="btn btn--primary" type="submit">הוספה</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="section">
+    <h2>יועצים רשומים (<bdi class="num">{advisors.length}</bdi>)</h2>
+    {advisors.length === 0 ? (
+      <p class="card empty">עוד אין יועצים. עד שתוסיף אחד, לידים בדרגה A מחכים באתר תחת "לבדיקה".</p>
+    ) : (
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>יועץ</th>
+              <th>מצב</th>
+              <th class="num">נשלחו / תקרה</th>
+              <th class="num">קשר</th>
+              <th class="num">פגישה</th>
+              <th class="num">נסגר</th>
+              <th class="num">לא רלוונטי</th>
+              <th>עריכה</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {advisors.map((a) => (
+              <tr>
+                <th scope="row">
+                  <div>{a.name}</div>
+                  {a.last_delivered_at && <div class="muted small">אחרון: <bdi class="num">{a.last_delivered_at.slice(0, 16)}</bdi></div>}
+                </th>
+                <td>{statusOf(a)}</td>
+                <td class="num"><strong>{a.delivered_count}</strong> / {a.max_leads ?? '∞'}</td>
+                <td class="num">{a.contacted_count ?? 0}</td>
+                <td class="num">{a.meeting_count ?? 0}</td>
+                <td class="num">{a.closed_count ?? 0}</td>
+                <td class="num">{a.not_relevant_count ?? 0}</td>
+                <td>
+                  <form method="post" class="inline-edit">
+                    <input type="hidden" name="action" value="update" />
+                    <input type="hidden" name="id" value={a.id} />
+                    <input type="email" name="email" value={a.email ?? ''} placeholder="מייל" dir="ltr" aria-label={`מייל של ${a.name}`} />
+                    <input class="inline-edit__num" type="number" name="max_leads" min="0" max="100000" value={a.max_leads ?? ''} placeholder="∞" dir="ltr" aria-label={`תקרת לידים של ${a.name}`} />
+                    <input type="url" name="webhook_url" value={a.webhook_url ?? ''} placeholder="Webhook" dir="ltr" aria-label={`Webhook של ${a.name}`} />
+                    <input type="text" name="notes" value={a.notes ?? ''} placeholder="הערה" aria-label={`הערה על ${a.name}`} />
+                    <button class="btn btn--secondary" type="submit">שמירה</button>
+                  </form>
+                </td>
+                <td>
+                  <form method="post">
+                    <input type="hidden" name="action" value="toggle" />
+                    <input type="hidden" name="id" value={a.id} />
+                    <input type="hidden" name="active" value={a.active ? '0' : '1'} />
+                    <button class="btn btn--quiet" type="submit">{a.active ? 'השהיה' : 'הפעלה'}</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+</AdminLayout>
+
+<style>
+  .lede {
+    max-inline-size: var(--measure);
+    margin-block-end: var(--space-6);
+  }
+  .small {
+    font-size: var(--text-xs);
+  }
+  .flash {
+    margin-block-end: var(--space-6);
+    padding: var(--space-3) var(--space-5);
+    border-radius: var(--radius-md);
+    background: var(--c-savings-soft);
+    color: var(--c-text);
+  }
+  .flash--error {
+    background: var(--c-attention-soft);
+  }
+  .advisor-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: var(--space-4);
+  }
+  .field {
+    display: grid;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    color: var(--c-text-2);
+  }
+  .field--wide {
+    grid-column: 1 / -1;
+  }
+  .advisor-form input,
+  .inline-edit input {
+    font: inherit;
+    font-size: var(--text-sm);
+    color: var(--c-text);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--c-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--c-surface);
+    min-width: 0;
+  }
+  .inline-edit {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+  .inline-edit input {
+    max-inline-size: 11rem;
+  }
+  .inline-edit .inline-edit__num {
+    inline-size: 5rem;
+  }
+</style>

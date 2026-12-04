@@ -7,7 +7,8 @@ import { env as cfEnv } from 'cloudflare:workers';
 export interface Env {
   /** Owned by this project (tachles-analytics). Migrations live in ./migrations. */
   ANALYTICS: D1Database;
-  /** mortgage-leads. Read-only by convention — this project never runs migrations against it. */
+  /** mortgage-leads. Read-only by convention, except the `advisors` table, which /advisors/ manages
+   * (see server/queries/advisors.ts). This project never runs migrations against it. */
   LEADS: D1Database;
 
   /** Cloudflare Access team domain, e.g. "your-team.cloudflareaccess.com". Required in production. */
