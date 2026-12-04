@@ -19,6 +19,10 @@
 		// upserts — see src/collectors/index.ts. The AI agent reads the accumulated data ~2x/week.
 		"crons": ["0 0 * * *"]
 	},
+	// The main site's Worker. /leads/ sends held leads to advisors through it
+	// (POST /api/internal/held-lead, authorized by the INTERNAL_API_KEY secret set on both Workers),
+	// because the email/webhook delivery code and its secrets live there.
+	"services": [{ "binding": "SITE", "service": "mortgage-website" }],
 	"d1_databases": [
 		{
 			// Owned by this project; migrations live in tachles-admin/migrations.

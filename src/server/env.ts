@@ -11,6 +11,11 @@ export interface Env {
    * (see server/queries/advisors.ts). This project never runs migrations against it. */
   LEADS: D1Database;
 
+  /** Service binding to the mortgage-website Worker (sends held leads to advisors). */
+  SITE: Fetcher;
+  /** Shared with mortgage-website; authorizes its /api/internal/held-lead. */
+  INTERNAL_API_KEY?: string;
+
   /** Cloudflare Access team domain, e.g. "your-team.cloudflareaccess.com". Required in production. */
   ACCESS_TEAM_DOMAIN?: string;
   /** The Access application's AUD tag. Required in production. */

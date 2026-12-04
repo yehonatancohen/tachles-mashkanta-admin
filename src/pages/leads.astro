@@ -6,14 +6,40 @@ import Badge from '../components/Badge.astro';
 import { getEnv } from '../server/env';
 import { resolvePeriod } from '../server/period';
 import { tierOutcomes, listLeads, leadsByKind, type LeadFilters } from '../server/queries/leads';
+import { listAdvisors } from '../server/queries/advisors';
+import { actOnHeldLead, HELD_LEAD_ERRORS } from '../server/held-leads';
 
 const env = getEnv();
+Astro.response.headers.set('cache-control', 'no-store');
+
+// Held leads: send to an advisor or move to nurture (done by the main site, see server/held-leads.ts).
+let message = '';
+let isError = false;
+if (Astro.request.method === 'POST') {
+  const reqOrigin = Astro.request.headers.get('origin');
+  if (reqOrigin && reqOrigin !== Astro.url.origin) return new Response('Forbidden', { status: 403 });
+  const form = await Astro.request.formData();
+  const id = String(form.get('id') ?? '');
+  const action = String(form.get('action') ?? '');
+  if (id && (action === 'deliver' || action === 'nurture')) {
+    const res = await actOnHeldLead(env, id, action, String(form.get('advisorId') ?? 'auto'));
+    if (res.ok) {
+      message = action === 'deliver' ? `הליד נשלח אל ${res.advisorName ?? 'היועץ'}.` : 'הליד הועבר לטיפוח.';
+    } else {
+      message = HELD_LEAD_ERRORS[res.reason] ?? `הפעולה נכשלה (${res.reason}).`;
+      isError = true;
+    }
+  }
+}
+
 const period = resolvePeriod(Astro.url);
 const status = Astro.url.searchParams.get('status') ?? 'all';
 const kind = Astro.url.searchParams.get('kind') ?? undefined;
 
 const filters: LeadFilters = { status: status === 'all' ? undefined : status, kind, from: period.from, to: period.to };
-const [outcomes, leads, byKind] = await Promise.all([tierOutcomes(env), listLeads(env, filters), leadsByKind(env, period)]);
+const [outcomes, leads, byKind, advisors] = await Promise.all([tierOutcomes(env), listLeads(env, filters), leadsByKind(env, period), listAdvisors(env)]);
+const activeAdvisors = advisors.filter((a) => a.active === 1);
+const heldCount = leads.filter((l) => l.status === 'held').length;
 
 const STATUSES = [
   { value: 'all', label: 'הכול' },
@@ -38,6 +64,11 @@ const timingLabel = (t: string | null) => t ?? '—';
     <h1>לידים</h1>
     <PeriodPicker period={period} />
   </div>
+
+  {message && <p class={`flash${isError ? ' flash--error' : ''}`} role="status">{message}</p>}
+  {heldCount > 0 && activeAdvisors.length === 0 && (
+    <p class="muted">יש לידים שמחכים, ועוד אין יועץ פעיל לשלוח אליו. <a href="/advisors/">הוספת יועץ</a></p>
+  )}
 
   <section class="section">
     <h2>תוצאות לפי דרגה</h2>
@@ -73,7 +104,7 @@ const timingLabel = (t: string | null) => t ?? '—';
     <h2>רשימת לידים (<bdi>{leads.length}</bdi>)</h2>
     <div class="table-wrap">
       <table class="data-table">
-        <thead><tr><th>נוצר</th><th>שם</th><th>טלפון</th><th>סוג</th><th>מתי</th><th>דרגה</th><th class="num">ציון</th><th>סטטוס</th><th>כניסה</th><th>תוצאה</th><th>מסע</th></tr></thead>
+        <thead><tr><th>נוצר</th><th>שם</th><th>טלפון</th><th>סוג</th><th>מתי</th><th>דרגה</th><th class="num">ציון</th><th>סטטוס</th><th>כניסה</th><th>תוצאה</th><th>מסע</th><th>פעולה</th></tr></thead>
         <tbody>
           {leads.map((l) => (
             <tr>
@@ -88,6 +119,23 @@ const timingLabel = (t: string | null) => t ?? '—';
               <td>{l.entry_page}</td>
               <td>{l.outcome ?? '—'}</td>
               <td>{l.session_id ? <a href={`/journeys/${l.session_id}/`}>צפייה ⟵</a> : '—'}</td>
+              <td>
+                {l.status === 'held' && (
+                  <form method="post" class="held-actions">
+                    <input type="hidden" name="id" value={l.id} />
+                    {activeAdvisors.length > 0 && (
+                      <select name="advisorId" aria-label={`יועץ עבור ${l.first_name}`}>
+                        <option value="auto">הבא בתור</option>
+                        {activeAdvisors.map((a) => (
+                          <option value={a.id}>{a.name} ({a.delivered_count}/{a.max_leads ?? '∞'})</option>
+                        ))}
+                      </select>
+                    )}
+                    <button class="btn btn--secondary" name="action" value="deliver" disabled={activeAdvisors.length === 0}>שליחה ליועץ</button>
+                    <button class="btn btn--quiet" name="action" value="nurture">לטיפוח</button>
+                  </form>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -95,3 +143,31 @@ const timingLabel = (t: string | null) => t ?? '—';
     </div>
   </section>
 </AdminLayout>
+
+<style>
+  .flash {
+    margin-block-end: var(--space-6);
+    padding: var(--space-3) var(--space-5);
+    border-radius: var(--radius-md);
+    background: var(--c-savings-soft);
+    color: var(--c-text);
+  }
+  .flash--error {
+    background: var(--c-attention-soft);
+  }
+  .held-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+  .held-actions select {
+    font: inherit;
+    font-size: var(--text-sm);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--c-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--c-surface);
+    color: var(--c-text);
+  }
+</style>
