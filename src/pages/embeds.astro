@@ -1,0 +1,58 @@
+---
+export const prerender = false;
+/**
+ * /embeds: which other sites show our calculators (tachles-analytics.embed_daily, written by
+ * mortgage-website /api/embed-view). Host name + daily load count only.
+ */
+import AdminLayout from '../layouts/AdminLayout.astro';
+import { getEnv } from '../server/env';
+
+const env = getEnv();
+const CALC_LABEL: Record<string, string> = { 'purchase-tax': 'מס רכישה', 'monthly-payment': 'החזר חודשי' };
+
+let rows: { host: string; calc: string; views: number; views30: number; first: string; last: string }[] = [];
+let missing = false;
+try {
+  const res = await env.ANALYTICS.prepare(
+    `SELECT host, calc, SUM(views) AS views,
+            SUM(CASE WHEN day >= date('now', '-30 days') THEN views ELSE 0 END) AS views30,
+            MIN(day) AS first, MAX(day) AS last
+     FROM embed_daily GROUP BY host, calc ORDER BY last DESC, views DESC LIMIT 200`,
+  ).all<{ host: string; calc: string; views: number; views30: number; first: string; last: string }>();
+  rows = res.results;
+} catch {
+  missing = true; // migration 0003 not applied yet
+}
+---
+
+<AdminLayout title="הטמעות">
+  <div class="page-head">
+    <h1>הטמעות המחשבון</h1>
+  </div>
+  <p style="color: var(--c-text-2); font-size: var(--text-sm); max-width: var(--measure);">
+    אתרים שטוענים את המחשבון שלנו (iframe מ־/embed/). נספר רק שם האתר ומספר הטעינות ביום, בלי שום מידע על הגולשים שלהם.
+    "לא ידוע" = האתר מסתיר מאיפה מגיעים (referrer).
+  </p>
+
+  <section class="section">
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>אתר</th><th>מחשבון</th><th class="num">טעינות 30 יום</th><th class="num">טעינות סה"כ</th><th>ראשון</th><th>אחרון</th></tr></thead>
+        <tbody>
+          {missing && <tr><td colspan="6" class="empty">הטבלה עוד לא קיימת (צריך להריץ את migration 0003).</td></tr>}
+          {!missing && rows.length === 0 && <tr><td colspan="6" class="empty">אף אתר עוד לא הוסיף את המחשבון.</td></tr>}
+          {rows.map((r) => (
+            <tr>
+              <td>{r.host ? <a href={`https://${r.host}/`} target="_blank" rel="noopener">{r.host}</a> : 'לא ידוע'}</td>
+              <td>{CALC_LABEL[r.calc] ?? r.calc}</td>
+              <td class="num">{r.views30}</td>
+              <td class="num">{r.views}</td>
+              <td>{r.first}</td>
+              <td>{r.last}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</AdminLayout>
