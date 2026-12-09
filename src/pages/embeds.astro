@@ -8,7 +8,7 @@ import AdminLayout from '../layouts/AdminLayout.astro';
 import { getEnv } from '../server/env';
 
 const env = getEnv();
-const CALC_LABEL: Record<string, string> = { 'purchase-tax': 'מס רכישה', 'monthly-payment': 'החזר חודשי' };
+const CALC_LABEL: Record<string, string> = { 'purchase-tax': 'מס רכישה', 'monthly-payment': 'החזר חודשי', 'rate-check': 'בדיקת ריבית' };
 
 let rows: { host: string; calc: string; views: number; views30: number; first: string; last: string }[] = [];
 let missing = false;
