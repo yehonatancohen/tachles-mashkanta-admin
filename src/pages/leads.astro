@@ -56,7 +56,12 @@ const qs = (overrides: Record<string, string | undefined>) => {
   return `?${p.toString()}`;
 };
 
-const timingLabel = (t: string | null) => t ?? '—';
+const TIMING_LABEL: Record<string, string> = { now: 'עכשיו', months: 'בחודשים הקרובים', checking: 'רק בודק/ת' };
+const STATUS_LABEL: Record<string, string> = { new: 'חדש', held: 'לבדיקה', delivered: 'נשלח ליועץ', nurture: 'טיפוח', duplicate: 'כפול' };
+const OUTCOME_LABEL: Record<string, string> = { contacted: 'נוצר קשר', meeting: 'פגישה', closed: 'נסגר', not_relevant: 'לא רלוונטי' };
+const timingLabel = (t: string | null) => (t ? (TIMING_LABEL[t] ?? t) : '—');
+const statusLabel = (s: string | null) => (s ? (STATUS_LABEL[s] ?? s) : '—');
+const outcomeLabel = (o: string | null) => (o ? (OUTCOME_LABEL[o] ?? o) : '—');
 ---
 
 <AdminLayout title="לידים">
@@ -110,14 +115,14 @@ const timingLabel = (t: string | null) => t ?? '—';
             <tr>
               <td class="num">{l.created_at.slice(0, 16)}</td>
               <td>{l.first_name}</td>
-              <td class="num"><bdi>{l.phone.replace('+972', '0')}</bdi></td>
+              <td class="num"><a href={`tel:${l.phone}`}><bdi>{l.phone.replace('+972', '0')}</bdi></a></td>
               <td>{l.kind === 'refinance' ? 'מחזור' : 'רכישה'}</td>
               <td>{timingLabel(l.timing)}</td>
               <td><Badge tier={l.tier} /></td>
               <td class="num">{l.score ?? '—'}</td>
-              <td>{l.status}</td>
+              <td>{statusLabel(l.status)}</td>
               <td>{l.entry_page}</td>
-              <td>{l.outcome ?? '—'}</td>
+              <td>{outcomeLabel(l.outcome)}</td>
               <td>{l.session_id ? <a href={`/journeys/${l.session_id}/`}>צפייה ⟵</a> : '—'}</td>
               <td>
                 {l.status === 'held' && (
