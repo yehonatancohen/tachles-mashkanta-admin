@@ -5,12 +5,17 @@
  * adapter has no scheduled-handler hook of its own.
  */
 import astroHandler from '@astrojs/cloudflare/entrypoints/server';
-import { runAllCollectors } from './collectors';
+import { runAllCollectors, runCollector } from './collectors';
 import { getEnv } from './server/env';
+
+/** The main daily run. The other crons in wrangler.jsonc only retry Clarity, whose quota guard
+ * (collectors/index.ts) skips the call when today already has a successful run. */
+const DAILY_CRON = '0 0 * * *';
 
 export default {
   fetch: astroHandler.fetch,
-  async scheduled(_controller: ScheduledController, _env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(runAllCollectors(getEnv()));
+  async scheduled(controller: ScheduledController, _env: Env, ctx: ExecutionContext) {
+    const env = getEnv();
+    ctx.waitUntil(controller.cron === DAILY_CRON ? runAllCollectors(env) : runCollector(env, 'clarity'));
   },
 } satisfies ExportedHandler<Env>;

@@ -17,7 +17,8 @@
 		// Daily at 03:00 Israel time (00:00 UTC in summer/IDT). GSC lags ~2-3 days and Clarity's
 		// export API only covers a short rolling window, so this re-pulls a 5-day window and
 		// upserts — see src/collectors/index.ts. The AI agent reads the accumulated data ~2x/week.
-		"crons": ["0 0 * * *"]
+		// 04:00 and 08:00 UTC: Clarity-only retries (src/worker.ts), skipped when today already succeeded.
+		"crons": ["0 0 * * *", "0 4 * * *", "0 8 * * *"]
 	},
 	// The main site's Worker. /leads/ sends held leads to advisors through it
 	// (POST /api/internal/held-lead, authorized by the INTERNAL_API_KEY secret set on both Workers),

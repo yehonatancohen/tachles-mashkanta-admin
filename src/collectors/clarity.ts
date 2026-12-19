@@ -2,7 +2,9 @@
  * Microsoft Clarity Data Export API. Two hard constraints from the API itself (verify against
  * https://learn.microsoft.com/clarity/data-export-api when Clarity changes it):
  *  - only numOfDays 1-3 is accepted (no arbitrary date range) — it returns a rolling aggregate,
- *    not a per-day breakdown, so every value here is stamped with today's date;
+ *    not a per-day breakdown. The daily run is at 00:00 UTC, so those 24 hours are the previous UTC
+ *    day, and the values are stamped with that day (before 2026-12-19 they were stamped with the run
+ *    day, one day late; the stored rows were shifted back once);
  *  - the project is limited to 10 calls/day total. index.ts's runner enforces "don't call again
  *    if today's run already succeeded" on top of this — this collector does not track the quota
  *    itself, since sync_runs (checked by the runner) is the single source of truth for "did we
@@ -48,16 +50,22 @@ export const clarityCollector: Collector = {
   id: 'clarity',
   label: 'Microsoft Clarity',
   defaultRange(): DateRange {
-    const today = new Date().toISOString().slice(0, 10);
-    return { from: today, to: today };
+    const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    return { from: day, to: day };
   },
   async run(env: Env) {
     if (!env.CLARITY_API_TOKEN) throw new Error('CLARITY_API_TOKEN not configured');
-    const today = new Date().toISOString().slice(0, 10);
+    const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10); // the 24 h numOfDays=1 covers
 
-    const res = await fetch('https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=1&dimension1=URL&dimension2=Device', {
-      headers: { authorization: `Bearer ${env.CLARITY_API_TOKEN}` },
-    });
+    // Clarity's export intermittently answers 504 after ~60-120 s (seen 13.12 and 18.12.2026). Retry once
+    // in-run on a 5xx; the 04:00/08:00 UTC crons (wrangler.jsonc) retry again if the day still has no
+    // successful run. Worst case 6 calls a day, inside the 10-call quota.
+    const url = 'https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=1&dimension1=URL&dimension2=Device';
+    let res = await fetch(url, { headers: { authorization: `Bearer ${env.CLARITY_API_TOKEN}` } });
+    if (res.status >= 500) {
+      await new Promise((r) => setTimeout(r, 30_000));
+      res = await fetch(url, { headers: { authorization: `Bearer ${env.CLARITY_API_TOKEN}` } });
+    }
     if (!res.ok) throw new Error(`Clarity export failed: ${res.status} ${await res.text()}`);
     const body = await res.json<ClarityMetricEntry[]>();
 
@@ -77,7 +85,7 @@ export const clarityCollector: Collector = {
             env.ANALYTICS.prepare(
               `INSERT INTO clarity_daily (date, url, device, metric, value) VALUES (?1, ?2, ?3, ?4, ?5)
                ON CONFLICT (date, url, device, metric) DO UPDATE SET value = excluded.value`,
-            ).bind(today, url, device, metric, value),
+            ).bind(day, url, device, metric, value),
           );
         }
       }
