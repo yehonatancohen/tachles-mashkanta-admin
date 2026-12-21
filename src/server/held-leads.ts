@@ -32,3 +32,29 @@ export const HELD_LEAD_ERRORS: Record<string, string> = {
   unauthorized: 'האתר דחה את הבקשה: INTERNAL_API_KEY לא תואם בין שני ה-Workers.',
   site_unreachable: 'לא הצלחתי להגיע לאתר. נסה שוב.',
 };
+
+/** Sends an advisor a sample lead email (marked [בדיקה], fake number) through the main site, so they
+ * can confirm email arrives. Nothing is stored. See mortgage-website/src/pages/api/internal/advisor-test.ts. */
+export async function sendAdvisorTestLead(env: Env, advisorId: string): Promise<HeldLeadResult> {
+  const key = env.INTERNAL_API_KEY?.trim();
+  if (!key) return { ok: false, reason: 'not_configured' };
+  try {
+    const res = await env.SITE.fetch('https://tachles-mashkanta.co.il/api/internal/advisor-test/', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ advisorId }),
+    });
+    if (res.status === 401) return { ok: false, reason: 'unauthorized' };
+    if (res.status === 404) return { ok: false, reason: 'site_outdated' };
+    return (await res.json()) as HeldLeadResult;
+  } catch {
+    return { ok: false, reason: 'site_unreachable' };
+  }
+}
+
+export const ADVISOR_TEST_ERRORS: Record<string, string> = {
+  ...HELD_LEAD_ERRORS,
+  no_email: 'ליועץ אין מייל. הוסף מייל ושמור, ואז נסה שוב.',
+  notify_failed: 'המייל לא נשלח (בדוק את הגדרות Resend באתר).',
+  site_outdated: 'האתר עוד לא עודכן עם האפשרות הזאת. נסה שוב בעוד כמה דקות.',
+};

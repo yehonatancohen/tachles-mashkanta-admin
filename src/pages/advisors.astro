@@ -7,6 +7,7 @@
 export const prerender = false;
 import AdminLayout from '../layouts/AdminLayout.astro';
 import { getEnv } from '../server/env';
+import { ADVISOR_TEST_ERRORS, sendAdvisorTestLead } from '../server/held-leads';
 import { createAdvisor, listAdvisors, readAdvisorForm, setAdvisorActive, updateAdvisor } from '../server/queries/advisors';
 
 const env = getEnv();
@@ -24,7 +25,15 @@ if (Astro.request.method === 'POST') {
   const action = String(form.get('action') ?? '');
   const id = String(form.get('id') ?? '');
 
-  if (action === 'toggle' && id) {
+  if (action === 'test' && id) {
+    const r = await sendAdvisorTestLead(env, id);
+    if (r.ok) {
+      message = `ליד בדיקה נשלח במייל אל ${r.advisorName ?? 'היועץ'}. הוא מסומן [בדיקה] ולא נספר במכסה.`;
+    } else {
+      message = ADVISOR_TEST_ERRORS[r.reason] ?? `השליחה נכשלה (${r.reason}).`;
+      isError = true;
+    }
+  } else if (action === 'toggle' && id) {
     const nextActive = String(form.get('active') ?? '') === '1';
     await setAdvisorActive(env, id, nextActive);
     message = nextActive ? 'היועץ הופעל.' : 'היועץ הושהה. לא יקבל לידים חדשים.';
@@ -151,6 +160,13 @@ const statusOf = (a: (typeof advisors)[number]) => {
                   </form>
                 </td>
                 <td>
+                  {a.email?.trim() && (
+                    <form method="post">
+                      <input type="hidden" name="action" value="test" />
+                      <input type="hidden" name="id" value={a.id} />
+                      <button class="btn btn--quiet" type="submit" title="מייל לדוגמה, מסומן [בדיקה], לא נספר במכסה">ליד בדיקה</button>
+                    </form>
+                  )}
                   <form method="post">
                     <input type="hidden" name="action" value="toggle" />
                     <input type="hidden" name="id" value={a.id} />
